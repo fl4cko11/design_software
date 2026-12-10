@@ -1,0 +1,44 @@
+Проверка hw_5: 2026-12-10 13:49:49 MSK
+
+$ mvn -B -ntp -f app/pom.xml clean verify allure:report
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.223 s -- in lab.hw5.AppTest
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0
+[INFO] You have 0 Checkstyle violations.
+[INFO] Report generated successfully.
+[INFO] BUILD SUCCESS
+
+Allure statistics: {"failed": 0, "broken": 0, "skipped": 0, "passed": 15, "unknown": 0, "total": 15}
+
+$ Groovy 4.0.24 SourceUnit.parse
+Groovy syntax OK: jenkins/Jenkinsfile.build
+Groovy syntax OK: jenkins/Jenkinsfile.deploy
+
+$ ansible-playbook -i .local/inventory.json ansible/site.yml (first run)
+appserver                  : ok=18   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+$ ansible-playbook -i .local/inventory.json ansible/site.yml (repeat run)
+appserver                  : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+$ curl -i http://127.0.0.1:8085/health
+HTTP/1.1 200 OK
+Date: Thu, 10 Dec 2026 10:49:49 GMT
+Content-type: application/json; charset=utf-8
+Content-length: 35
+
+{"status":"ok","version":"local-1"}
+JAR SHA-256: 406ceca33cb752cc153280ce33387a8164b688de7d2821c22cde1f796bffd028
+
+$ python3 -m unittest discover -s verification -v
+test_corrupted_artifact_is_not_deployed (test_nexus.TransferTest.test_corrupted_artifact_is_not_deployed) ... ok
+test_credentials_rejected (test_nexus.TransferTest.test_credentials_rejected) ... ok
+test_invalid_version_is_rejected (test_nexus.TransferTest.test_invalid_version_is_rejected) ... ok
+test_missing_artifact_fails (test_nexus.TransferTest.test_missing_artifact_fails) ... ok
+test_round_trip (test_nexus.TransferTest.test_round_trip) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.538s
+
+OK
+
+Проверка клиента выполнена на локальном HTTP stub. Это не экземпляр Nexus.
+Проверен синтаксис Groovy. Полный запуск Jenkins job и интеграция с реальным Nexus не выполнялись.

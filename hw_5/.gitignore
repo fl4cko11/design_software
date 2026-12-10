@@ -1,0 +1,8 @@
+.local/
+.env
+app/target/
+app/.allure/
+dist/
+downloads/
+__pycache__/
+*.pyc

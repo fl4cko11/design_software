@@ -1,0 +1,12 @@
+---
+- name: Read Supervisor configuration
+  ansible.builtin.command: supervisorctl reread
+  listen: Apply application release
+
+- name: Register application program
+  ansible.builtin.command: supervisorctl update
+  listen: Apply application release
+
+- name: Restart application
+  ansible.builtin.command: supervisorctl restart hw5-app
+  listen: Apply application release

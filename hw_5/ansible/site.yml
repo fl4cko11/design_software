@@ -1,0 +1,30 @@
+---
+- name: Deploy a verified Nexus artifact
+  hosts: appserver
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Install Python on a clean Debian or Ubuntu host
+      ansible.builtin.raw: |
+        set -e
+        if [ ! -x /usr/bin/python3 ]; then
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+          echo BOOTSTRAPPED
+        fi
+      register: bootstrap
+      changed_when: "'BOOTSTRAPPED' in bootstrap.stdout"
+
+    - name: Gather server facts
+      ansible.builtin.setup:
+
+    - name: Check supported operating system and release version
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == 'Debian'
+          - release_version is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
+          - "'..' not in release_version"
+          - app_port | int >= 1024
+          - app_port | int <= 65535
+  roles:
+    - app

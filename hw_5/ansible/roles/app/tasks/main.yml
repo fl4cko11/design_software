@@ -1,0 +1,106 @@
+---
+- name: Check that the downloaded artifact exists on the controller
+  ansible.builtin.stat:
+    path: "{{ artifact_path }}"
+  delegate_to: localhost
+  become: false
+  register: artifact
+
+- name: Reject deployment without a downloaded artifact
+  ansible.builtin.assert:
+    that:
+      - artifact.stat.isreg | default(false)
+      - artifact.stat.size > 0
+
+- name: Install JRE 17 and Supervisor
+  ansible.builtin.apt:
+    name:
+      - openjdk-17-jre-headless
+      - supervisor
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    policy_rc_d: 101
+
+- name: Create the application user
+  ansible.builtin.user:
+    name: hw5app
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Create release and configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "/opt/hw5/releases/{{ release_version }}"
+    - /etc/hw5
+
+- name: Copy the downloaded JAR without rebuilding it
+  ansible.builtin.copy:
+    src: "{{ artifact_path }}"
+    dest: "/opt/hw5/releases/{{ release_version }}/app.jar"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply application release
+
+- name: Install the shell launcher
+  ansible.builtin.copy:
+    src: start.sh
+    dest: "/opt/hw5/releases/{{ release_version }}/start.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Apply application release
+
+- name: Set application environment
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: /etc/hw5/app.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply application release
+
+- name: Switch current release
+  ansible.builtin.file:
+    src: "/opt/hw5/releases/{{ release_version }}"
+    dest: /opt/hw5/current
+    state: link
+  notify: Apply application release
+
+- name: Configure the managed application process
+  ansible.builtin.template:
+    src: supervisor.conf.j2
+    dest: /etc/supervisor/conf.d/hw5-app.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply application release
+
+- name: Start and enable Supervisor
+  ansible.builtin.service:
+    name: supervisor
+    state: started
+    enabled: true
+
+- name: Apply handlers before HTTP verification
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the deployed application and its version
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ app_port }}/health"
+    status_code: 200
+    return_content: true
+  register: health
+  until: >-
+    health.status == 200 and
+    health.json.status == 'ok' and
+    health.json.version == release_version
+  retries: 10
+  delay: 2

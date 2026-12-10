@@ -1,0 +1,9 @@
+[program:hw5-app]
+command=/opt/hw5/current/start.sh
+directory=/opt/hw5/current
+user=hw5app
+autostart=true
+autorestart=true
+startsecs=1
+stdout_logfile=/var/log/hw5-app.log
+redirect_stderr=true
