@@ -1,0 +1,82 @@
+Проверка: 2026-12-10 13:17:20 MSK
+
+$ kubectl get nodes
+NAME                STATUS   ROLES           AGE    VERSION
+hw4-control-plane   Ready    control-plane   111s   v1.37.0
+
+$ kubectl -n hw4 get pods,services,pvc
+NAME                         READY   STATUS    RESTARTS   AGE
+pod/app-66686bcf98-8rg7g     1/1     Running   0          72s
+pod/db-0                     1/1     Running   0          72s
+pod/nginx-7d65687746-cg9h4   1/1     Running   0          72s
+
+NAME            TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+service/app     ClusterIP   10.96.178.200   <none>        8080/TCP   72s
+service/db      ClusterIP   None            <none>        5432/TCP   72s
+service/nginx   ClusterIP   10.96.185.204   <none>        80/TCP     72s
+
+NAME                                STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/pgdata-db-0   Bound    pvc-2fef2311-ee4e-416f-9e68-6a1701a04dce   1Gi        RWO            standard       <unset>                 72s
+
+$ kubectl -n hw4 exec deployment/app -c app -- id
+uid=10001(app) gid=10001(app) groups=10001(app)
+
+$ curl -fsSi http://127.0.0.1:8080/health
+HTTP/1.1 200 OK
+Server: nginx
+Date: Thu, 10 Dec 2026 10:17:10 GMT
+Content-Type: application/json; charset=utf-8
+Content-Length: 34
+Connection: keep-alive
+X-Content-Type-Options: nosniff
+
+{"status": "ok", "database": "ok"}
+
+$ kubectl -n hw4 run curl-check --image=curlimages/curl:8.16.0 --restart=Never --rm -i --pod-running-timeout=180s --command -- curl -fsSi http://nginx/health
+HTTP/1.1 200 OK
+Server: nginx
+Date: Thu, 10 Dec 2026 10:17:14 GMT
+Content-Type: application/json; charset=utf-8
+Content-Length: 34
+Connection: keep-alive
+X-Content-Type-Options: nosniff
+
+{"status": "ok", "database": "ok"}pod "curl-check" deleted from hw4 namespace
+
+$ curl -fsS -i -X POST http://127.0.0.1:8080/notes -H 'Content-Type: application/json' -d '{"text": "Лаба 4: проверка сохранения в PVC"}'
+HTTP/1.1 201 Created
+Server: nginx
+Date: Thu, 10 Dec 2026 10:17:16 GMT
+Content-Type: application/json; charset=utf-8
+Content-Length: 77
+Connection: keep-alive
+X-Content-Type-Options: nosniff
+
+{"id": 1, "text": "Лаба 4: проверка сохранения в PVC"}
+
+$ kubectl -n hw4 get pod db-0 -o 'jsonpath={.metadata.uid}'
+36cdbb2e-ef2d-4917-bd8a-16d208e48d01
+
+$ kubectl -n hw4 delete pod db-0
+pod "db-0" deleted from hw4 namespace
+
+$ kubectl -n hw4 rollout status statefulset/db --timeout=180s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+
+$ kubectl -n hw4 get pod db-0 -o 'jsonpath={.metadata.uid}'
+8f5d3adc-6d94-425c-aa80-7b39ec3806ef
+
+$ curl --retry 10 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:8080/notes
+[{"id": 1, "text": "Лаба 4: проверка сохранения в PVC"}]
+
+$ kubectl -n hw4 get pods,pvc
+NAME                         READY   STATUS    RESTARTS   AGE
+pod/app-66686bcf98-8rg7g     1/1     Running   0          82s
+pod/db-0                     1/1     Running   0          3s
+pod/nginx-7d65687746-cg9h4   1/1     Running   0          82s
+
+NAME                                STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/pgdata-db-0   Bound    pvc-2fef2311-ee4e-416f-9e68-6a1701a04dce   1Gi        RWO            standard       <unset>                 82s
+
+Результат: HTTP 200 с хоста и из Pod; POST — 201; запись сохранена после пересоздания db-0 (UID изменился).
