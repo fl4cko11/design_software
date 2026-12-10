@@ -1,0 +1,82 @@
+pipeline {
+    agent any
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 15, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+    parameters {
+        string(name: 'ARTIFACT_VERSION', defaultValue: '', description: 'Точная версия из job сборки')
+        string(name: 'SOURCE_COMMIT', defaultValue: '', description: 'Коммит кода деплоя; передается build job')
+        string(name: 'NEXUS_URL', defaultValue: 'http://nexus:8081', description: 'URL Nexus')
+        string(name: 'NEXUS_REPOSITORY', defaultValue: 'lab5-raw', description: 'raw (hosted) repository')
+        string(name: 'DEPLOY_HOST', defaultValue: '', description: 'Debian/Ubuntu сервер с SSH')
+        string(name: 'DEPLOY_PORT', defaultValue: '22', description: 'Порт SSH')
+        string(name: 'APP_PORT', defaultValue: '8080', description: 'Порт HTTP-приложения')
+    }
+    environment {
+        NEXUS_URL = "${params.NEXUS_URL}"
+        NEXUS_REPOSITORY = "${params.NEXUS_REPOSITORY}"
+        NEXUS_CREDENTIALS_ID = 'nexus_cred'
+        ARTIFACT_VERSION = "${params.ARTIFACT_VERSION}"
+        DEPLOY_HOST = "${params.DEPLOY_HOST}"
+        DEPLOY_PORT = "${params.DEPLOY_PORT}"
+        APP_PORT = "${params.APP_PORT}"
+    }
+    stages {
+        stage('Checkout deployment code') {
+            steps {
+                deleteDir()
+                script {
+                    if (params.SOURCE_COMMIT) {
+                        if (!(params.SOURCE_COMMIT ==~ /[a-f0-9]{40}/)) {
+                            error('Invalid SOURCE_COMMIT')
+                        }
+                        checkout([$class: 'GitSCM', branches: [[name: params.SOURCE_COMMIT]],
+                            userRemoteConfigs: scm.userRemoteConfigs])
+                    } else {
+                        checkout scm
+                    }
+                }
+                sh 'python3 --version && ansible-playbook --version && ssh -V'
+            }
+        }
+        stage('Download from Nexus and verify SHA-256') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: env.NEXUS_CREDENTIALS_ID,
+                        usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+                    dir('hw_5') {
+                        sh 'python3 ci/nexus.py download --version "$ARTIFACT_VERSION" --file downloads/app.jar'
+                    }
+                }
+            }
+        }
+        stage('Run Ansible') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'deploy_ssh', keyFileVariable: 'SSH_KEY_FILE',
+                        usernameVariable: 'SSH_USER'),
+                    file(credentialsId: 'deploy_known_hosts', variable: 'SSH_KNOWN_HOSTS')
+                ]) {
+                    dir('hw_5') {
+                        sh '''
+                            set -eu
+                            python3 ci/inventory.py
+                            export ANSIBLE_PRIVATE_KEY_FILE="$SSH_KEY_FILE"
+                            export ANSIBLE_SSH_COMMON_ARGS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile='$SSH_KNOWN_HOSTS'"
+                            ansible-playbook -i .local/inventory.json ansible/site.yml
+                        '''
+                    }
+                }
+            }
+        }
+    }
+    post {
+        always {
+            dir('hw_5') {
+                sh 'rm -f downloads/app.jar downloads/app.jar.part .local/inventory.json'
+            }
+        }
+    }
+}

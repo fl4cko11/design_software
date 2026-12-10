@@ -1,0 +1,26 @@
+services:
+  runner:
+    build:
+      context: ..
+      dockerfile: local/runner.Dockerfile
+    volumes:
+      - ../..:/work
+    networks:
+      - lab
+    cpus: 1
+    mem_limit: 640m
+  target:
+    build:
+      context: ..
+      dockerfile: local/target.Dockerfile
+    volumes:
+      - ../.local/keys:/keys:ro
+    ports:
+      - "127.0.0.1:8085:8080"
+    networks:
+      - lab
+    cpus: 1
+    mem_limit: 384m
+
+networks:
+  lab:

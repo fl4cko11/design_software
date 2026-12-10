@@ -1,0 +1,117 @@
+pipeline {
+    agent any
+    tools {
+        jdk 'jdk17'
+        maven 'maven3'
+    }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+    parameters {
+        string(name: 'NEXUS_URL', defaultValue: 'http://nexus:8081', description: 'URL Nexus, доступный агенту')
+        string(name: 'NEXUS_REPOSITORY', defaultValue: 'lab5-raw', description: 'raw (hosted) repository')
+        booleanParam(name: 'DEPLOY_AFTER_BUILD', defaultValue: false, description: 'Запустить hw5-deploy после публикации')
+        string(name: 'DEPLOY_JOB', defaultValue: 'hw5-deploy', description: 'Имя Jenkins job деплоя')
+        string(name: 'DEPLOY_HOST', defaultValue: '', description: 'SSH-хост для автоматического деплоя')
+        string(name: 'DEPLOY_PORT', defaultValue: '22', description: 'Порт SSH')
+    }
+    environment {
+        // JAVA_HOME и PATH настраиваются декларацией tools.
+        MAVEN_OPTS = '-Xmx192m -XX:ActiveProcessorCount=1'
+        NEXUS_URL = "${params.NEXUS_URL}"
+        NEXUS_REPOSITORY = "${params.NEXUS_REPOSITORY}"
+        NEXUS_CREDENTIALS_ID = 'nexus_cred'
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+                script {
+                    env.SOURCE_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    env.ARTIFACT_VERSION = "build-${env.BUILD_NUMBER}-${env.SOURCE_COMMIT.take(12)}"
+                }
+            }
+        }
+        stage('Environment Check') {
+            steps {
+                sh 'java -version && mvn -version && python3 --version'
+            }
+        }
+        stage('Build') {
+            steps {
+                dir('hw_5/app') {
+                    sh 'mvn -B -ntp clean package -DskipTests'
+                }
+            }
+        }
+        stage('Static Analysis - Checkstyle') {
+            steps {
+                dir('hw_5/app') {
+                    sh 'mvn -B -ntp checkstyle:check'
+                }
+            }
+        }
+        stage('Run unit tests') {
+            steps {
+                dir('hw_5/app') {
+                    script {
+                        env.UNIT_TEST_EXIT = sh(script: 'mvn -B -ntp test', returnStatus: true).toString()
+                    }
+                }
+            }
+        }
+        stage('Generate Allure report') {
+            steps {
+                junit testResults: 'hw_5/app/target/surefire-reports/*.xml'
+                dir('hw_5') {
+                    allure commandline: 'allure2', jdk: 'jdk17', includeProperties: false,
+                        results: [[path: 'app/target/allure-results']]
+                }
+            }
+        }
+        stage('Quality Gate') {
+            steps {
+                script {
+                    if (env.UNIT_TEST_EXIT != '0') {
+                        error('Unit tests failed: publication and deployment are blocked')
+                    }
+                }
+            }
+        }
+        stage('Upload to Nexus') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: env.NEXUS_CREDENTIALS_ID,
+                        usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASSWORD')]) {
+                    dir('hw_5') {
+                        sh 'python3 ci/nexus.py upload --version "$ARTIFACT_VERSION" --file app/target/hw5-app.jar'
+                    }
+                }
+            }
+        }
+        stage('Run deploy job') {
+            when {
+                expression { params.DEPLOY_AFTER_BUILD }
+            }
+            steps {
+                build job: params.DEPLOY_JOB, wait: true, propagate: true, parameters: [
+                    string(name: 'ARTIFACT_VERSION', value: env.ARTIFACT_VERSION),
+                    string(name: 'SOURCE_COMMIT', value: env.SOURCE_COMMIT),
+                    string(name: 'NEXUS_URL', value: params.NEXUS_URL),
+                    string(name: 'NEXUS_REPOSITORY', value: params.NEXUS_REPOSITORY),
+                    string(name: 'DEPLOY_HOST', value: params.DEPLOY_HOST),
+                    string(name: 'DEPLOY_PORT', value: params.DEPLOY_PORT)
+                ]
+            }
+        }
+    }
+    post {
+        always {
+            archiveArtifacts artifacts: 'hw_5/app/target/hw5-app.jar,hw_5/app/target/checkstyle-result.xml,hw_5/app/target/allure-results/**',
+                allowEmptyArchive: true, fingerprint: true
+        }
+    }
+}
